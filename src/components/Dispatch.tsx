@@ -14,17 +14,67 @@ export default function Dispatch() {
 
   const [state, setState] = useState<FormState>("idle");
   const [form,  setForm]  = useState(EMPTY);
+  const [honeypot, setHoneypot] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-  ) => setForm(prev => ({ ...prev, [e.target.name]: e.target.value }));
+  ) => {
+    setErrorMessage(null);
+    setForm(prev => ({ ...prev, [e.target.name]: e.target.value }));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMessage(null);
+
+    const callSign = form.callSign.trim();
+    const techStack = form.techStack.trim();
+    const symptoms = form.symptoms.trim();
+
+    if (!callSign || !techStack || !symptoms) {
+      setState("error");
+      setErrorMessage("Call sign, tech stack, and symptoms cannot be empty or whitespace only.");
+      return;
+    }
+
     setState("sending");
-    // ← Replace with POST to your API / Formspree / Resend endpoint
-    await new Promise(r => setTimeout(r, 1400));
-    setState("sent");
+
+    try {
+      const res = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callSign: form.callSign,
+          techStack: form.techStack,
+          symptoms: form.symptoms,
+          honeypot,
+          sourceRoute: typeof window !== "undefined" ? window.location.pathname : "/",
+        }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+
+      if (!res.ok || !payload.ok) {
+        setState("error");
+        setErrorMessage(
+          typeof payload.error === "string" && payload.error
+            ? payload.error
+            : "Transmission failed — try again or use the WhatsApp channel below.",
+        );
+        return;
+      }
+
+      setForm(EMPTY);
+      setHoneypot("");
+      setState("sent");
+    } catch {
+      setState("error");
+      setErrorMessage("Network error — check your connection and try again.");
+    }
   };
 
   const input =
@@ -121,7 +171,12 @@ export default function Dispatch() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => { setState("idle"); setForm(EMPTY); }}
+                  onClick={() => {
+                  setState("idle");
+                  setForm(EMPTY);
+                  setHoneypot("");
+                  setErrorMessage(null);
+                }}
                   className="mt-1 text-xs font-mono text-zinc-500 hover:text-cyan-400
                              transition-colors underline underline-offset-2"
                 >
@@ -132,7 +187,7 @@ export default function Dispatch() {
             ) : (
 
               /* ── Form ────────────────────────────────────── */
-              <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+              <form onSubmit={handleSubmit} className="relative flex flex-col gap-5">
                 <p className="font-mono text-xs text-zinc-500">
                   <span className="text-cyan-400">$</span>{" "}
                   initiating-triage-protocol
@@ -187,6 +242,23 @@ export default function Dispatch() {
                   />
                 </div>
 
+                {/* Honeypot — leave blank */}
+                <div
+                  className="absolute w-px h-px p-0 -m-px overflow-hidden whitespace-nowrap border-0"
+                  style={{ clip: "rect(0, 0, 0, 0)" }}
+                  aria-hidden="true"
+                >
+                  <label htmlFor="dispatch-company-site">Company website</label>
+                  <input
+                    id="dispatch-company-site"
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={honeypot}
+                    onChange={e => setHoneypot(e.target.value)}
+                  />
+                </div>
+
                 {/* Security note */}
                 <p className="text-[11px] font-mono text-zinc-600 flex items-center gap-1.5">
                   <span className="text-lime-400">▸</span>
@@ -198,7 +270,10 @@ export default function Dispatch() {
                   <div className="flex items-center gap-2 text-xs text-red-400 font-mono
                                   bg-red-500/5 border border-red-500/20 rounded-[2px] px-3 py-2">
                     <AlertCircle size={12} />
-                    Transmission failed — try the WhatsApp channel below.
+                    <span>
+                      {errorMessage ??
+                        "Transmission failed — try the WhatsApp channel below."}
+                    </span>
                   </div>
                 )}
 
