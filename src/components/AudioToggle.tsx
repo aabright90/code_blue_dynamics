@@ -4,35 +4,68 @@ import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Volume2, VolumeX } from "lucide-react";
 
+const BGM_VOLUME = 0.25;
+
 /**
  * AudioToggle — floating BGM control, bottom-left.
  *
- * Browsers block auto-play with sound, so the audio starts paused.
- * On first user interaction the button unmutes and begins playback.
- * Swap /bgm.mp3 in your /public directory to change the track.
+ * Default is playing at 25% volume; we attempt autoplay once the file can play.
+ * Many browsers block audible autoplay until a gesture — then the toggle starts it.
+ * `playsInline` + real `<audio>` helps iOS Safari; `canplay` clears the dimmer.
  */
 export default function AudioToggle() {
-  const audioRef               = useRef<HTMLAudioElement | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [ready,     setReady]     = useState(false); // true once audio can play
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [ready, setReady] = useState(false);
 
-  /* ── Mount: create audio element ─────────────────────────────── */
   useEffect(() => {
-    const audio  = new Audio("/bgm.mp3");
-    audio.loop   = true;
-    audio.volume = 0.35;
-    // Preload so first-click starts instantly
-    audio.preload = "auto";
-    audio.addEventListener("canplaythrough", () => setReady(true), { once: true });
-    audioRef.current = audio;
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    audio.volume = BGM_VOLUME;
+
+    let autoplayAttempted = false;
+
+    const tryAutoplay = () => {
+      if (autoplayAttempted) return;
+      autoplayAttempted = true;
+      void (async () => {
+        audio.volume = BGM_VOLUME;
+        try {
+          await audio.play();
+          setIsPlaying(true);
+        } catch {
+          setIsPlaying(false);
+        }
+      })();
+    };
+
+    const onCanPlay = () => {
+      setReady(true);
+      tryAutoplay();
+    };
+
+    const onError = () => {
+      setReady(true);
+      setIsPlaying(false);
+      if (process.env.NODE_ENV === "development" && audio.error) {
+        console.error("[BGM] failed to load:", audio.error.code, audio.error.message);
+      }
+    };
+
+    audio.addEventListener("canplay", onCanPlay);
+    audio.addEventListener("canplaythrough", onCanPlay);
+    audio.addEventListener("error", onError);
+    audio.load();
 
     return () => {
+      audio.removeEventListener("canplay", onCanPlay);
+      audio.removeEventListener("canplaythrough", onCanPlay);
+      audio.removeEventListener("error", onError);
       audio.pause();
-      audio.src = "";
     };
   }, []);
 
-  /* ── Toggle ───────────────────────────────────────────────────── */
   const toggle = async () => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -40,18 +73,38 @@ export default function AudioToggle() {
     if (isPlaying) {
       audio.pause();
       setIsPlaying(false);
-    } else {
+      return;
+    }
+
+    audio.volume = BGM_VOLUME;
+
+    try {
+      await audio.play();
+      setIsPlaying(true);
+    } catch {
       try {
+        audio.load();
         await audio.play();
         setIsPlaying(true);
       } catch {
-        // Autoplay policy rejection — silently remain paused
+        // Still blocked or decode error — keep UI in "off" state
       }
     }
   };
 
   return (
     <div className="fixed bottom-6 left-6 z-50">
+      {/* Not display:none — some WebKit builds skip loading hidden media */}
+      <audio
+        ref={audioRef}
+        src="/bgm.mp3"
+        loop
+        preload="auto"
+        playsInline
+        className="fixed left-0 top-0 h-px w-px overflow-hidden opacity-0"
+        aria-hidden
+      />
+
       <motion.button
         type="button"
         onClick={toggle}
@@ -61,7 +114,7 @@ export default function AudioToggle() {
         animate={{ scale: 1, opacity: 1 }}
         transition={{ delay: 1.8, type: "spring", stiffness: 210, damping: 18 }}
         whileHover={{ scale: 1.10 }}
-        whileTap={{   scale: 0.93 }}
+        whileTap={{ scale: 0.93 }}
         className="relative w-14 h-14 rounded-full flex items-center justify-center
                    transition-all duration-300 overflow-hidden"
         style={{
@@ -76,22 +129,20 @@ export default function AudioToggle() {
             : "0 4px 20px rgba(0,0,0,0.40)",
         }}
       >
-        {/* Animated ring that plays when audio is active */}
         <AnimatePresence>
           {isPlaying && (
             <motion.span
               key="ring"
               className="absolute inset-0 rounded-full"
               initial={{ opacity: 0.6, scale: 0.88 }}
-              animate={{ opacity: 0,   scale: 1.45 }}
-              exit={{    opacity: 0 }}
+              animate={{ opacity: 0, scale: 1.45 }}
+              exit={{ opacity: 0 }}
               transition={{ duration: 1.6, ease: "easeOut", repeat: Infinity, repeatDelay: 0.3 }}
               style={{ border: "1px solid rgba(0,229,255,0.55)" }}
             />
           )}
         </AnimatePresence>
 
-        {/* Inner glow spot */}
         {isPlaying && (
           <span
             className="absolute inset-0 rounded-full pointer-events-none"
@@ -99,14 +150,13 @@ export default function AudioToggle() {
           />
         )}
 
-        {/* Icon — cross-fade between VolumeX and Volume2 */}
         <AnimatePresence mode="wait">
           {isPlaying ? (
             <motion.span
               key="on"
               initial={{ opacity: 0, scale: 0.7, rotate: -12 }}
-              animate={{ opacity: 1, scale: 1,   rotate: 0   }}
-              exit={{    opacity: 0, scale: 0.7, rotate:  12  }}
+              animate={{ opacity: 1, scale: 1, rotate: 0 }}
+              exit={{ opacity: 0, scale: 0.7, rotate: 12 }}
               transition={{ duration: 0.20 }}
             >
               <Volume2
@@ -118,26 +168,21 @@ export default function AudioToggle() {
           ) : (
             <motion.span
               key="off"
-              initial={{ opacity: 0, scale: 0.7, rotate: 12  }}
-              animate={{ opacity: 1, scale: 1,   rotate: 0   }}
-              exit={{    opacity: 0, scale: 0.7, rotate: -12  }}
+              initial={{ opacity: 0, scale: 0.7, rotate: 12 }}
+              animate={{ opacity: 1, scale: 1, rotate: 0 }}
+              exit={{ opacity: 0, scale: 0.7, rotate: -12 }}
               transition={{ duration: 0.20 }}
             >
-              <VolumeX
-                size={22}
-                className="text-zinc-500"
-              />
+              <VolumeX size={22} className="text-zinc-500" />
             </motion.span>
           )}
         </AnimatePresence>
 
-        {/* "not ready" dim overlay */}
         {!ready && (
           <span className="absolute inset-0 rounded-full bg-zinc-950/50 pointer-events-none" />
         )}
       </motion.button>
 
-      {/* Label beneath button — visible on hover via CSS group trick */}
       <motion.p
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
